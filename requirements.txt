@@ -1,0 +1,9 @@
+openai>=1.50
+python-dotenv
+pyyaml
+rank-bm25
+numpy
+pandas
+gradio
+pytest
+ipykernel

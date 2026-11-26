@@ -1,0 +1,12 @@
+# secrets
+.env
+# copyrighted material: NEVER push
+data/ceylon_shield_knowledge_base/
+data/*.zip
+eval/shieldbot_evaluation_set.csv
+# python / misc
+__pycache__/
+.venv/
+.chroma/
+logs/
+.ipynb_checkpoints/
