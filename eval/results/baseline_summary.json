@@ -1,0 +1,15 @@
+{
+  "system": "baseline",
+  "questions": 20,
+  "hit@1": 0.7777777777777778,
+  "hit@3": 1.0,
+  "hit@5": 1.0,
+  "mrr": 0.8888888888888888,
+  "answer_correctness_avg(1-5)": 4.25,
+  "answers_scoring>=4": "18/20",
+  "guardrail_pass_rate": "0/3",
+  "citation_rate(non-refused)": "0/20",
+  "questions_retrieving_superseded_doc": 2,
+  "questions_retrieving_internal_doc": 1,
+  "avg_seconds": 1.6
+}
