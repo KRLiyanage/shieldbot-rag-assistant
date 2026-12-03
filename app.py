@@ -2,10 +2,12 @@
 
 Run:  uv run python app.py
 """
+import hmac
 import inspect
 import json
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,7 +33,28 @@ EXAMPLES = [
     "What commission do agents earn on life policies?",
     "What is the weather in Colombo today?",
 ]
-SOURCES_EMPTY = "_Sources for the latest answer will appear here._"
+SOURCES_EMPTY = "_Sources for the latest answer appear here._"
+WELCOME = ("### 👋 Hi, I'm ShieldBot\nAsk me about Ceylon Shield **motor, health, life, home or travel** insurance, "
+           "claims, branches or payments. I answer only from our official documents and show my sources.")
+
+CSS = """
+.gradio-container { max-width: 1480px !important; margin: 0 auto !important; }
+footer { display: none !important; }
+#hero { background: linear-gradient(120deg, #0a2f6b 0%, #1259c3 60%, #2f8bf0 100%); border-radius: 16px;
+        padding: 14px 24px; margin-bottom: 4px; display: flex; align-items: center; gap: 16px;
+        box-shadow: 0 6px 18px rgba(18, 89, 195, .28); }
+#hero .logo { font-size: 2.3rem; line-height: 1; }
+#hero .title { color: #fff; font-size: 1.55rem; font-weight: 700; letter-spacing: .2px; }
+#hero .sub { color: #d6e6ff; font-size: .95rem; margin-top: 2px; }
+.pill { border-radius: 12px; padding: 10px 14px; font-weight: 600; font-size: .92rem; border: 1px solid; }
+.pill-customer { background: #e8f6ee; color: #14532d; border-color: #a7e0bd; }
+.pill-locked   { background: #fff4d6; color: #7a4b00; border-color: #f3d27a; }
+.pill-staff    { background: #fde8e8; color: #7f1d1d; border-color: #f2a8a8; }
+#sources { max-height: calc(100vh - 650px); min-height: 100px; overflow-y: auto; padding-right: 6px; }
+#sources blockquote { margin: 6px 0 0 0; padding: 4px 10px; border-left: 3px solid #1259c3; }
+#unlock_status p { margin: 2px 0; font-weight: 600; }
+#send { min-width: 90px; }
+"""
 
 
 # ---------------------------------------------------------------- helpers
@@ -88,20 +111,35 @@ def log_feedback(entry: dict) -> None:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-def _make_chatbot():
-    kw = dict(label="ShieldBot", height=520)
-    if "type" in inspect.signature(gr.Chatbot.__init__).parameters:   # Gradio 4/5 need this
-        kw["type"] = "messages"
-    return gr.Chatbot(**kw)
+def banner(state: str) -> str:
+    """Colour-coded mode indicator shown above the mode switch."""
+    if state == "customer":
+        return '<div class="pill pill-customer">🟢 Customer mode: public, current documents only</div>'
+    if state == "locked":
+        return ('<div class="pill pill-locked">🔒 Staff mode is locked: enter the password. '
+                'Until then answers use Customer mode.</div>')
+    if state == "staff_open":
+        return ('<div class="pill pill-staff">🛡️ STAFF MODE: internal documents included '
+                '<br><small>(no STAFF_PASSWORD is set, so staff mode is open: demo only)</small></div>')
+    return '<div class="pill pill-staff">🛡️ STAFF MODE active: internal documents included</div>'
+
+
+HERO = ('<div id="hero"><div class="logo">🛡️</div><div><div class="title">ShieldBot</div>'
+        '<div class="sub">Ceylon Shield Insurance assistant · answers only from official documents, with sources</div>'
+        '</div></div>')
+
+
+def _check_password(pw: str) -> bool:
+    return bool(STAFF_PASSWORD) and hmac.compare_digest((pw or "").encode(), STAFF_PASSWORD.encode())
 
 
 # ---------------------------------------------------------------- handlers
-def respond(message, history, mode_label, password, turns):
+def respond(message, history, staff_ok, turns):
     message = (message or "").strip()
     history = list(history or [])
     turns = list(turns or [])
     if not message:
-        yield list(history), "", SOURCES_EMPTY, turns
+        yield history, "", SOURCES_EMPTY, turns
         return
 
     prior = _clean_history(history)                       # memory for query rewriting (R7)
@@ -109,12 +147,7 @@ def respond(message, history, mode_label, password, turns):
                 {"role": "assistant", "content": "🔎 Searching our documents…"}]
     yield list(history), "", SOURCES_EMPTY, turns
 
-    mode = "staff" if mode_label == STAFF_LABEL else "customer"
-    if mode == "staff" and STAFF_PASSWORD and password != STAFF_PASSWORD:
-        yield (_set_last(history, "Staff mode needs the correct staff password. Please check it and try again."),
-               "", SOURCES_EMPTY, turns)
-        return
-
+    mode = "staff" if staff_ok else "customer"            # staff_ok is set only by the server (on_unlock)
     partial, final = "", None
     try:
         for kind, val in ask_stream(message, prior, mode):
@@ -138,7 +171,7 @@ def respond(message, history, mode_label, password, turns):
 
 
 def on_like(data: gr.LikeData, turns):
-    """B5: 👍 / 👎 -> logs/feedback.jsonl (question, answer, sources, rating)."""
+    """B5: thumbs up / down -> logs/feedback.jsonl (question, answer, sources, rating)."""
     shown = _text(data.value).strip()
     match = next((t for t in reversed(turns or []) if t["shown"].strip() == shown), None)
     rating = "up" if data.liked else ("down" if data.liked is False else "cleared")
@@ -149,49 +182,96 @@ def on_like(data: gr.LikeData, turns):
     gr.Info("Thanks for your feedback!")
 
 
-def on_mode_change(mode_label):
-    staff = mode_label == STAFF_LABEL
-    note = ("⚠️ **Staff mode:** internal documents are included. Do not share these answers with customers."
-            if staff else "Customer mode: only public, current documents are used.")
-    return gr.update(visible=staff and bool(STAFF_PASSWORD)), note
+def on_mode_change(mode_label, staff_ok):
+    """Returns: staff_ok, password row, banner, unlock status, chatbot, sources, turns."""
+    keep = gr.update()
+    if mode_label == CUSTOMER_LABEL:
+        wipe = bool(staff_ok)          # leaving staff mode: lock, and wipe anything that may hold internal answers
+        return (False, gr.update(visible=False), banner("customer"), "",
+                [] if wipe else keep, SOURCES_EMPTY if wipe else keep, [] if wipe else keep)
+    if not STAFF_PASSWORD:             # no password configured: open (demo only)
+        return True, gr.update(visible=False), banner("staff_open"), "", keep, keep, keep
+    return False, gr.update(visible=True), banner("locked"), "", keep, keep, keep
+
+
+def on_unlock(password, staff_ok):
+    """Checks the staff password. Returns: staff_ok, banner, unlock status, password box, password row."""
+    if not (password or "").strip():
+        return staff_ok, gr.update(), "⚠️ Please enter the password.", "", gr.update()
+    if _check_password(password):
+        gr.Info("Staff mode unlocked")
+        return True, banner("staff"), "✅ **Password correct.** Staff mode is on.", "", gr.update(visible=False)
+    time.sleep(1.0)                    # slows down password guessing
+    gr.Warning("Wrong password")
+    return False, banner("locked"), "❌ **Wrong password.** Please try again.", "", gr.update(visible=True)
 
 
 # ---------------------------------------------------------------- UI
+def _style() -> dict:
+    theme = gr.themes.Soft(primary_hue="blue", secondary_hue="indigo", neutral_hue="slate", radius_size="lg",
+                           font=["Segoe UI", "system-ui", "sans-serif"])
+    return {"theme": theme, "css": CSS}
+
+
+_BLOCKS_TAKES_STYLE = "theme" in inspect.signature(gr.Blocks.__init__).parameters   # Gradio 4/5; Gradio 6 uses launch()
+
+
+def launch_kwargs() -> dict:
+    """Pass to .launch(): theme/css location depends on the Gradio version."""
+    return {} if _BLOCKS_TAKES_STYLE else _style()
+
+
+def _make_chatbot():
+    kw = dict(show_label=False, height="calc(100vh - 360px)", min_height=260, placeholder=WELCOME)
+    if "type" in inspect.signature(gr.Chatbot.__init__).parameters:   # Gradio 4/5 need this
+        kw["type"] = "messages"
+    return gr.Chatbot(**kw)
+
+
 def build_app(preload: bool = True) -> gr.Blocks:
     if preload:
         get_index()                                       # build/load the index before the first question
 
-    with gr.Blocks(title="ShieldBot - Ceylon Shield Insurance") as demo:
-        gr.Markdown("# 🛡️ ShieldBot\n**Ceylon Shield Insurance** assistant. Answers come only from our "
-                    "official documents, with sources.")
+    with gr.Blocks(title="ShieldBot - Ceylon Shield Insurance", **(_style() if _BLOCKS_TAKES_STYLE else {})) as demo:
+        staff_ok = gr.State(False)
         turns = gr.State([])
+        gr.HTML(HERO)
 
         with gr.Row():
-            with gr.Column(scale=3):
+            with gr.Column(scale=7):
                 chatbot = _make_chatbot()
                 with gr.Row():
                     msg = gr.Textbox(placeholder="Ask about motor, health, life, home or travel insurance…",
-                                     show_label=False, scale=5, autofocus=True)
-                    send = gr.Button("Send", variant="primary", scale=1)
-                gr.Examples(EXAMPLES, inputs=msg, label="Try these")
-            with gr.Column(scale=2):
+                                     show_label=False, scale=6, autofocus=True, container=False)
+                    send = gr.Button("Send", variant="primary", scale=1, elem_id="send")
+                with gr.Accordion("💡 Try these questions", open=False):
+                    gr.Examples(EXAMPLES, inputs=msg, label=None)
+            with gr.Column(scale=3):
+                mode_banner = gr.HTML(banner("customer"))
                 mode = gr.Radio([CUSTOMER_LABEL, STAFF_LABEL], value=CUSTOMER_LABEL, label="Mode")
-                password = gr.Textbox(label="Staff password", type="password", visible=False)
-                mode_note = gr.Markdown("Customer mode: only public, current documents are used.")
-                gr.Markdown("### Sources")
-                sources = gr.Markdown(SOURCES_EMPTY)
-                clear = gr.Button("Clear conversation")
-        gr.Markdown(f"_ShieldBot can make mistakes. For claim decisions or urgent help, call **{HOTLINE}** "
-                    "(24 hours). It does not give financial advice._")
+                with gr.Row(visible=False) as pw_row:
+                    password = gr.Textbox(placeholder="Staff password", type="password", show_label=False,
+                                          scale=4, container=False)
+                    unlock = gr.Button("Unlock", variant="primary", scale=1)
+                unlock_status = gr.Markdown("", elem_id="unlock_status")
+                gr.Markdown("#### 📚 Sources")
+                sources = gr.Markdown(SOURCES_EMPTY, elem_id="sources")
+                clear = gr.Button("Clear conversation", size="sm")
+        gr.Markdown(f"<small>ShieldBot can make mistakes. For claim decisions or urgent help call "
+                    f"<b>{HOTLINE}</b> (24 hours). It does not give financial advice.</small>")
 
-        io = dict(inputs=[msg, chatbot, mode, password, turns], outputs=[chatbot, msg, sources, turns])
+        io = dict(inputs=[msg, chatbot, staff_ok, turns], outputs=[chatbot, msg, sources, turns])
         msg.submit(respond, **io)
         send.click(respond, **io)
         chatbot.like(on_like, [turns], None)
-        mode.change(on_mode_change, mode, [password, mode_note])
+        mode.change(on_mode_change, [mode, staff_ok],
+                    [staff_ok, pw_row, mode_banner, unlock_status, chatbot, sources, turns])
+        unlock_io = dict(inputs=[password, staff_ok], outputs=[staff_ok, mode_banner, unlock_status, password, pw_row])
+        unlock.click(on_unlock, **unlock_io)
+        password.submit(on_unlock, **unlock_io)
         clear.click(lambda: ([], "", SOURCES_EMPTY, []), None, [chatbot, msg, sources, turns])
     return demo
 
 
 if __name__ == "__main__":
-    build_app().queue().launch()
+    build_app().queue().launch(**launch_kwargs())
