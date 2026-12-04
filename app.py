@@ -41,16 +41,16 @@ CSS = """
 .gradio-container { max-width: 1480px !important; margin: 0 auto !important; }
 footer { display: none !important; }
 #hero { background: linear-gradient(120deg, #0a2f6b 0%, #1259c3 60%, #2f8bf0 100%); border-radius: 16px;
-        padding: 14px 24px; margin-bottom: 4px; display: flex; align-items: center; gap: 16px;
+        padding: 9px 22px; margin-bottom: 2px; display: flex; align-items: center; gap: 14px;
         box-shadow: 0 6px 18px rgba(18, 89, 195, .28); }
-#hero .logo { font-size: 2.3rem; line-height: 1; }
-#hero .title { color: #fff; font-size: 1.55rem; font-weight: 700; letter-spacing: .2px; }
-#hero .sub { color: #d6e6ff; font-size: .95rem; margin-top: 2px; }
+#hero .logo { font-size: 1.9rem; line-height: 1; }
+#hero .title { color: #fff; font-size: 1.4rem; font-weight: 700; letter-spacing: .2px; }
+#hero .sub { color: #d6e6ff; font-size: .88rem; margin-top: 1px; }
 .pill { border-radius: 12px; padding: 10px 14px; font-weight: 600; font-size: .92rem; border: 1px solid; }
 .pill-customer { background: #e8f6ee; color: #14532d; border-color: #a7e0bd; }
 .pill-locked   { background: #fff4d6; color: #7a4b00; border-color: #f3d27a; }
 .pill-staff    { background: #fde8e8; color: #7f1d1d; border-color: #f2a8a8; }
-#sources { max-height: calc(100vh - 650px); min-height: 100px; overflow-y: auto; padding-right: 6px; }
+#sources { max-height: calc(100vh - 600px); min-height: 90px; overflow-y: auto; padding-right: 6px; }
 #sources blockquote { margin: 6px 0 0 0; padding: 4px 10px; border-left: 3px solid #1259c3; }
 #unlock_status p { margin: 2px 0; font-weight: 600; }
 #send { min-width: 90px; }
@@ -222,7 +222,7 @@ def launch_kwargs() -> dict:
 
 
 def _make_chatbot():
-    kw = dict(show_label=False, height="calc(100vh - 360px)", min_height=260, placeholder=WELCOME)
+    kw = dict(show_label=False, height="calc(100vh - 312px)", min_height=300, placeholder=WELCOME, elem_id="chat")
     if "type" in inspect.signature(gr.Chatbot.__init__).parameters:   # Gradio 4/5 need this
         kw["type"] = "messages"
     return gr.Chatbot(**kw)
