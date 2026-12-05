@@ -25,7 +25,7 @@ A basic "load → chunk → embed → top-k → answer" RAG fails on this knowle
 | B2 | Streaming | Token-by-token streaming with automatic fallback |
 | B4 | Premium calculator | Exact premium, No Claim Bonus and refund maths through OpenAI function calling (`tools.py`, 14 unit tests) |
 | B5 | Feedback logging | 👍 / 👎 logged with question, answer, sources and rating to `logs/feedback.jsonl` |
-| B3 | Hugging Face Spaces | <!-- TODO: add the private Space link here if deployed --> not deployed |
+| B3 | Hugging Face Spaces | Not implemented |
 
 ## Evaluation results
 
